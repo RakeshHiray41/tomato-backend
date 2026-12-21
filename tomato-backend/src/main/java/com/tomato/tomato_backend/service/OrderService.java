@@ -29,8 +29,9 @@ public class OrderService {
         var existing = orders.findByCustomerIdAndIdempotencyKey(customerId, key);
         if (existing.isPresent()) return replay(existing.get(), r);
 
-        if (users.findById(r.restaurantId()).filter(u -> u.role == Role.RESTAURANT).isEmpty())
-            throw error(HttpStatus.BAD_REQUEST, "Restaurant not found");
+        User restaurant = users.findById(r.restaurantId()).filter(u -> u.role == Role.RESTAURANT)
+                .orElseThrow(() -> error(HttpStatus.BAD_REQUEST, "Restaurant not found"));
+        User customer = users.findById(customerId).orElse(null);
 
         Order o = new Order();
         o.customerId = customerId;
@@ -38,6 +39,10 @@ public class OrderService {
         o.idempotencyKey = key;
         o.requestBody = r.toString();
         o.total = r.items().stream().mapToLong(i -> i.price() * i.quantity()).sum();
+        o.pickupLat = restaurant.lat;
+        o.pickupLng = restaurant.lng;
+        o.dropLat = r.dropLat() != null ? r.dropLat() : customer == null ? null : customer.lat;
+        o.dropLng = r.dropLng() != null ? r.dropLng() : customer == null ? null : customer.lng;
         try {
             return OrderResponse.of(orders.saveAndFlush(o));
         } catch (DataIntegrityViolationException e) {
@@ -72,13 +77,11 @@ public class OrderService {
             throw error(HttpStatus.CONFLICT, "Payment not received");
 
         o.status = next;
-
         if (next == OrderStatus.READY) {
             DispatchJob job = new DispatchJob();
             job.orderId = o.id;
             jobs.save(job);
         }
-        
         return OrderResponse.of(o);
     }
 

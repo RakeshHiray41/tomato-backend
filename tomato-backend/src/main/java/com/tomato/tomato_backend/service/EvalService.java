@@ -23,10 +23,13 @@ public class EvalService {
 
     public Map<String, Object> createActors(ActorsRequest a) {
         int capacity = a.riderCapacity() == null ? 2 : a.riderCapacity();
+        ActorsRequest.Near near = a.near();
+        ActorsRequest.Near customerNear = near == null || near.lat() == null || near.lng() == null
+                ? null : new ActorsRequest.Near(near.lat() + 0.01, near.lng() + 0.01);
         return Map.of(
                 "riders", make(a.riders(), Role.RIDER, capacity, null),
-                "restaurants", make(a.restaurants(), Role.RESTAURANT, null, a.near()),
-                "customers", make(a.customers(), Role.CUSTOMER, null, null));
+                "restaurants", make(a.restaurants(), Role.RESTAURANT, null, near),
+                "customers", make(a.customers(), Role.CUSTOMER, null, customerNear));
     }
 
     private List<Map<String, Object>> make(int n, Role role, Integer capacity, ActorsRequest.Near near) {
