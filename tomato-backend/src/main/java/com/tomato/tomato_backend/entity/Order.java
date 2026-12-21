@@ -1,0 +1,20 @@
+package com.tomato.tomato_backend.entity;
+
+import jakarta.persistence.*;
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(name = "orders", uniqueConstraints = @UniqueConstraint(columnNames = {"customerId", "idempotencyKey"}))
+public class Order {
+    @Id public UUID id = UUID.randomUUID();
+    public UUID customerId;
+    public UUID restaurantId;
+    public UUID riderId;
+    public String idempotencyKey;
+    @Column(columnDefinition = "text") public String requestBody;
+    public long total;
+    public boolean paid;
+    @Enumerated(EnumType.STRING) public OrderStatus status = OrderStatus.PLACED;
+    public Instant createdAt = Instant.now();
+}
