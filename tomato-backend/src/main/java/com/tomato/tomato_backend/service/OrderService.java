@@ -14,10 +14,12 @@ import org.springframework.web.server.ResponseStatusException;
 public class OrderService {
     private final OrderRepository orders;
     private final UserRepository users;
+    private final DispatchJobRepository jobs;
 
-    public OrderService(OrderRepository orders, UserRepository users) {
+    public OrderService(OrderRepository orders, UserRepository users, DispatchJobRepository jobs) {
         this.orders = orders;
         this.users = users;
+        this.jobs = jobs;
     }
 
     public OrderResponse create(UUID customerId, Role role, String key, CreateOrderRequest r) {
@@ -70,6 +72,13 @@ public class OrderService {
             throw error(HttpStatus.CONFLICT, "Payment not received");
 
         o.status = next;
+
+        if (next == OrderStatus.READY) {
+            DispatchJob job = new DispatchJob();
+            job.orderId = o.id;
+            jobs.save(job);
+        }
+        
         return OrderResponse.of(o);
     }
 

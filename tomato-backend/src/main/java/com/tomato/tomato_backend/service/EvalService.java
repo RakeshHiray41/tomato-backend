@@ -1,10 +1,14 @@
 package com.tomato.tomato_backend.service;
 
 import com.tomato.tomato_backend.dto.ActorsRequest;
-import com.tomato.tomato_backend.entity.*;
+import com.tomato.tomato_backend.entity.Role;
+import com.tomato.tomato_backend.entity.User;
 import com.tomato.tomato_backend.repository.UserRepository;
 import com.tomato.tomato_backend.security.JwtService;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -20,17 +24,21 @@ public class EvalService {
     public Map<String, Object> createActors(ActorsRequest a) {
         int capacity = a.riderCapacity() == null ? 2 : a.riderCapacity();
         return Map.of(
-                "riders", make(a.riders(), Role.RIDER, capacity),
-                "restaurants", make(a.restaurants(), Role.RESTAURANT, null),
-                "customers", make(a.customers(), Role.CUSTOMER, null));
+                "riders", make(a.riders(), Role.RIDER, capacity, null),
+                "restaurants", make(a.restaurants(), Role.RESTAURANT, null, a.near()),
+                "customers", make(a.customers(), Role.CUSTOMER, null, null));
     }
 
-    private List<Map<String, Object>> make(int n, Role role, Integer capacity) {
+    private List<Map<String, Object>> make(int n, Role role, Integer capacity, ActorsRequest.Near near) {
         List<User> list = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             User u = new User();
             u.role = role;
             u.capacity = capacity;
+            if (near != null) {
+                u.lat = near.lat();
+                u.lng = near.lng();
+            }
             list.add(u);
         }
         users.saveAll(list);

@@ -37,7 +37,7 @@ public class LocationService {
         removeOffline();
         var results = redis.opsForGeo().search(GEO, GeoReference.fromCoordinate(lng, lat),
                 new Distance(radiusKm, Metrics.KILOMETERS),
-                GeoSearchCommandArgs.newGeoSearchArgs().sortAscending().limit(50));
+                GeoSearchCommandArgs.newGeoSearchArgs().sortAscending().limit(500));
         if (results == null) return List.of();
         return results.getContent().stream()
                 .map(r -> UUID.fromString(r.getContent().getName()))

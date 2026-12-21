@@ -11,4 +11,6 @@ public class User {
     public String passwordHash;
     @Enumerated(EnumType.STRING) @Column(nullable = false) public Role role;
     public Integer capacity;
+    public Double lat;
+    public Double lng;
 }
