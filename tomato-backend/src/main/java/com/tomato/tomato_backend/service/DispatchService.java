@@ -3,9 +3,14 @@ package com.tomato.tomato_backend.service;
 import com.tomato.tomato_backend.dto.OrderResponse;
 import com.tomato.tomato_backend.entity.*;
 import com.tomato.tomato_backend.repository.*;
+import jakarta.annotation.PreDestroy;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.stream.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -17,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class DispatchService {
+    private static final Logger log = LoggerFactory.getLogger(DispatchService.class);
     private static final List<OrderStatus> ACTIVE = List.of(OrderStatus.READY, OrderStatus.PICKED_UP);
 
     private final DispatchJobRepository jobs;
@@ -26,10 +32,13 @@ public class DispatchService {
     private final LocationService locations;
     private final TransactionTemplate tx;
     private final double radiusKm;
+    private final int workers;
+    private final ExecutorService pool;
 
     public DispatchService(DispatchJobRepository jobs, DispatchOfferRepository offers, OrderRepository orders,
                            UserRepository users, LocationService locations, PlatformTransactionManager manager,
-                           @Value("${app.dispatch-radius-km:5}") double radiusKm) {
+                           @Value("${app.dispatch-radius-km:5}") double radiusKm,
+                           @Value("${app.dispatch-workers:3}") int workers) {
         this.jobs = jobs;
         this.offers = offers;
         this.orders = orders;
@@ -37,12 +46,32 @@ public class DispatchService {
         this.locations = locations;
         this.tx = new TransactionTemplate(manager);
         this.radiusKm = radiusKm;
+        this.workers = workers;
+        this.pool = Executors.newFixedThreadPool(workers);
     }
 
-    @Scheduled(fixedDelay = 500)
+    @PreDestroy
+    void stop() { pool.shutdownNow(); }
+
+    @Scheduled(fixedDelay = 300)
     public void work() {
-        for (int i = 0; i < 20; i++) {
-            if (!Boolean.TRUE.equals(tx.execute(s -> processOne()))) break;
+        List<Callable<Void>> tasks = new ArrayList<>();
+        for (int i = 0; i < workers; i++) tasks.add(() -> { drain(); return null; });
+        try {
+            pool.invokeAll(tasks);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void drain() {
+        for (int i = 0; i < 10; i++) {
+            try {
+                if (!Boolean.TRUE.equals(tx.execute(s -> processOne()))) return;
+            } catch (Exception e) {
+                log.warn("Dispatch job failed: {}", e.getMessage());
+                return;
+            }
         }
     }
 
@@ -68,7 +97,9 @@ public class DispatchService {
 
         UUID riderId = chooseRider(order, now);
         if (riderId == null) {
-            job.runAt = now.plusSeconds(2);
+            Instant readySince = order.updatedAt != null ? order.updatedAt : order.createdAt;
+            long waited = Duration.between(readySince, now).toSeconds();
+            job.runAt = now.plusSeconds(waited < 120 ? 2 : 30);
             return true;
         }
         DispatchOffer offer = new DispatchOffer();
@@ -80,10 +111,15 @@ public class DispatchService {
     }
 
     private UUID chooseRider(Order order, Instant now) {
-        User restaurant = users.findById(order.restaurantId).orElse(null);
-        if (restaurant == null || restaurant.lat == null || restaurant.lng == null) return null;
+        Double lat = order.pickupLat, lng = order.pickupLng;
+        if (lat == null || lng == null) {
+            User restaurant = users.findById(order.restaurantId).orElse(null);
+            if (restaurant == null || restaurant.lat == null || restaurant.lng == null) return null;
+            lat = restaurant.lat;
+            lng = restaurant.lng;
+        }
 
-        List<UUID> near = new ArrayList<>(locations.nearest(restaurant.lat, restaurant.lng, radiusKm));
+        List<UUID> near = new ArrayList<>(locations.nearest(lat, lng, radiusKm));
         offers.findByOrderIdAndCreatedAtAfter(order.id, now.minusSeconds(120))
                 .forEach(f -> near.remove(f.riderId));
         if (near.isEmpty()) return null;
@@ -96,10 +132,18 @@ public class DispatchService {
         Map<UUID, User> riders = users.findAllById(near).stream()
                 .collect(Collectors.toMap(u -> u.id, u -> u));
 
-        return near.stream()
-                .filter(id -> riders.containsKey(id) && riders.get(id).capacity != null)
-                .filter(id -> load.getOrDefault(id, 0L) < riders.get(id).capacity)
-                .findFirst().orElse(null);
+        int tries = 0;
+        for (UUID id : near) {
+            User rider = riders.get(id);
+            if (rider == null || rider.capacity == null || load.getOrDefault(id, 0L) >= rider.capacity) continue;
+            if (++tries > 5) break;
+            // lock this rider, then count again: another worker may have just offered to the same rider
+            if (users.lockById(id).isEmpty()) continue;
+            long current = orders.countByRiderIdAndStatusIn(id, ACTIVE)
+                    + offers.countByRiderIdAndStatusAndExpiresAtAfter(id, DispatchOffer.Status.PENDING, now);
+            if (current < rider.capacity) return id;
+        }
+        return null;
     }
 
     public List<Map<String, Object>> offersFor(UUID riderId) {

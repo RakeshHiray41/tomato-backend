@@ -14,4 +14,5 @@ public interface DispatchOfferRepository extends JpaRepository<DispatchOffer, UU
                                                                   DispatchOffer.Status status, Instant now);
     @Query("select f.orderId from DispatchOffer f where f.id = :id and f.riderId = :riderId")
     Optional<UUID> findOrderId(@Param("id") UUID id, @Param("riderId") UUID riderId);
+    long countByRiderIdAndStatusAndExpiresAtAfter(UUID riderId, DispatchOffer.Status status, Instant now);
 }

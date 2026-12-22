@@ -17,8 +17,21 @@ public class Order {
     public boolean paid;
     @Enumerated(EnumType.STRING) public OrderStatus status = OrderStatus.PLACED;
     public Instant createdAt = Instant.now();
+    public Instant updatedAt = Instant.now(); // last status change
     public Double pickupLat;
     public Double pickupLng;
     public Double dropLat;
     public Double dropLng;
+    @Transient private OrderStatus loadedStatus;
+
+    @PostLoad
+    void remember() { loadedStatus = status; }
+
+    @PreUpdate
+    void trackStatusChange() {
+        if (status != loadedStatus) {
+            updatedAt = Instant.now();
+            loadedStatus = status;
+        }
+    }
 }

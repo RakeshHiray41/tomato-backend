@@ -11,8 +11,10 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from Order o where o.id = :id")
-    Optional<Order> lockById(UUID id);
+    Optional<Order> lockById(@org.springframework.data.repository.query.Param("id") UUID id);
 
     long countByRiderIdAndStatusIn(UUID riderId, Collection<OrderStatus> statuses);
     List<Order> findByRiderIdInAndStatusIn(Collection<UUID> riderIds, Collection<OrderStatus> statuses);
+    List<Order> findTop5ByCustomerIdOrderByCreatedAtDesc(UUID customerId);
+    List<Order> findTop100ByStatusInOrderByCreatedAtDesc(Collection<OrderStatus> statuses);
 }
