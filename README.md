@@ -3,7 +3,8 @@
 Spring Boot 4 (Java 21) backend for a food delivery service: ordering, payments, rider location,
 dispatch to the nearest free rider, live tracking with ETA, and an AI support assistant.
 
-- API docs (Swagger UI): `/docs`
+- Live URL: https://tomato-backend-vwdz.onrender.com
+- API docs (Swagger UI): https://tomato-backend-vwdz.onrender.com/docs
 - Health: `/actuator/health`
 - Design and concurrency notes: see [ARCHITECTURE.md](ARCHITECTURE.md)
 
@@ -104,7 +105,7 @@ header `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body
 ### Live tracking (SSE)
 
 `GET /api/orders/:id/track` with the customer's bearer token.
-The stream sends an `update` event immediately and then every 2 seconds:
+The stream sends an `update` event immediately, again as soon as the order status changes, and otherwise every 2 seconds:
 
 ```json
 { "orderId": "...", "status": "READY", "riderId": "...", "riderOnline": true,
@@ -138,7 +139,7 @@ order stage and how long it has been there: `PAYMENT_PENDING`, `RESTAURANT_NOT_A
 
 `POST /api/eval/actors` with `{"riders", "restaurants", "customers", "near": {"lat","lng"}, "rider_capacity"}`
 creates users and returns `{id, token}` for each. Restaurants are placed at `near`, customers about 1 km away.
-Keep `EVAL_ENABLED=false` in any real deployment.
+Keep `EVAL_ENABLED=false` in a real production system. It is `true` on the live demo so that automated tests can create users.
 
 ## Tests and simulator
 
@@ -157,22 +158,35 @@ node scripts/race-test.mjs
 BASE_URL=<deployed-url> node scripts/simulator.mjs
 ```
 
-Results so far (simulator run from a laptop in India against a Singapore database, which adds about 150 ms to
-every call, so assignment times are much higher than they would be next to the database):
+Simulator results, 100 riders (capacity 2) and 300 orders over 100 seconds:
 
-| Check | Result |
-|---|---|
-| Orders created / assigned / delivered | 300 / 298 / 294 |
-| Double assignments | 0 |
-| Highest load carried by one rider | 2 (capacity 2) |
-| Server errors | 0 |
-| `race-test.mjs` | all checks passed |
+| Check | Laptop, local app (Singapore database) | Live on Render free plan (0.1 CPU) |
+|---|---|---|
+| Orders created | 300 | 300 |
+| Orders assigned | 298 | 222 |
+| Orders delivered | 294 | 211 |
+| Double assignments | 0 | 0 |
+| Highest load carried by one rider | 2 (capacity 2) | 2 (capacity 2) |
+| Server errors | 0 | 0 |
+| Median / p95 time to assignment | 71 s / 115 s | 96 s / 135 s |
 
+Safety held in both runs: no order was given to two riders and no rider went over capacity.
+Speed is limited by hardware, not by locking. The live service runs on the free plan with 0.1 CPU and the
+simulator sends about 80 requests per second to it; the local run adds about 150 ms to every database call.
+On a larger instance next to the database, assignment should be much faster; this has not been measured.
+`race-test.mjs`, `track-test.mjs` and `support-test.mjs` pass against the live service.
 
 ## Bonus features
 
 - Rate limiting: 30 requests per minute per IP on `/api/auth/*` and `/api/support/ask` (in memory, per instance).
 - Not implemented: batching two orders on one route, surge-aware assignment.
+
+## Deployment
+
+Deployed on Render (free web service, Singapore) from the `Dockerfile` in this repo. The database is Supabase
+PostgreSQL and Redis is Upstash, both in Singapore. A free Render service sleeps after 15 minutes without
+traffic, so an uptime monitor calls `/actuator/health/liveness` every 5 minutes to keep it running. The first
+request after a restart can take about a minute.
 
 ## Known limitations
 
@@ -181,4 +195,5 @@ every call, so assignment times are much higher than they would be next to the d
 - SSE subscribers and the rate limiter live in memory, so they are per instance. Tracking still gives correct
   data on every instance because each one reads shared state.
 - ETA uses straight-line distance, not road routing.
+- The live deployment is a free instance with 0.1 CPU. It is correct under load but slow; the free plan can also restart the service at any time.
 - No database migrations, no refresh tokens, no payment refunds.
