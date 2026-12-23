@@ -9,17 +9,21 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class OrderService {
     private final OrderRepository orders;
     private final UserRepository users;
     private final DispatchJobRepository jobs;
+    private final TrackingService tracking;
 
-    public OrderService(OrderRepository orders, UserRepository users, DispatchJobRepository jobs) {
+    public OrderService(OrderRepository orders, UserRepository users, DispatchJobRepository jobs, TrackingService tracking) {
         this.orders = orders;
         this.users = users;
         this.jobs = jobs;
+        this.tracking = tracking;
     }
 
     public OrderResponse create(UUID customerId, Role role, String key, CreateOrderRequest r) {
@@ -77,6 +81,11 @@ public class OrderService {
             throw error(HttpStatus.CONFLICT, "Payment not received");
 
         o.status = next;
+        UUID orderId = o.id;
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() { tracking.notifyChanged(orderId); }
+        });
         if (next == OrderStatus.READY) {
             DispatchJob job = new DispatchJob();
             job.orderId = o.id;

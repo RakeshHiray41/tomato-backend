@@ -46,6 +46,17 @@ public class TrackingService {
         }
     }
 
+    public void notifyChanged(UUID orderId) {
+        if (!subscribers.containsKey(orderId)) return;
+        orders.findById(orderId).ifPresent(order -> {
+            var data = snapshot(order);
+            for (SseEmitter emitter : subscribers.getOrDefault(orderId, Set.of())) {
+                if (!send(emitter, data)) remove(orderId, emitter);
+                else if (finished(order)) emitter.complete();
+            }
+        });
+    }
+
     private boolean send(SseEmitter emitter, Object data) {
         try {
             emitter.send(SseEmitter.event().name("update").data(data, MediaType.APPLICATION_JSON));
