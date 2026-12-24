@@ -24,6 +24,9 @@ import org.springframework.web.server.ResponseStatusException;
 public class DispatchService {
     private static final Logger log = LoggerFactory.getLogger(DispatchService.class);
     private static final List<OrderStatus> ACTIVE = List.of(OrderStatus.READY, OrderStatus.PICKED_UP);
+    private static final long GIVE_UP_AFTER_SECONDS = 1200; // stop searching for an order after 20 minutes
+
+    private record Cached(long at, List<UUID> riders) {}
 
     private final DispatchJobRepository jobs;
     private final DispatchOfferRepository offers;
@@ -34,6 +37,7 @@ public class DispatchService {
     private final double radiusKm;
     private final int workers;
     private final ExecutorService pool;
+    private final Map<String, Cached> nearCache = new ConcurrentHashMap<>();
 
     public DispatchService(DispatchJobRepository jobs, DispatchOfferRepository offers, OrderRepository orders,
                            UserRepository users, LocationService locations, PlatformTransactionManager manager,
@@ -53,7 +57,7 @@ public class DispatchService {
     @PreDestroy
     void stop() { pool.shutdownNow(); }
 
-    @Scheduled(fixedDelay = 300)
+    @Scheduled(fixedDelay = 500)
     public void work() {
         List<Callable<Void>> tasks = new ArrayList<>();
         for (int i = 0; i < workers; i++) tasks.add(() -> { drain(); return null; });
@@ -99,7 +103,12 @@ public class DispatchService {
         if (riderId == null) {
             Instant readySince = order.updatedAt != null ? order.updatedAt : order.createdAt;
             long waited = Duration.between(readySince, now).toSeconds();
-            job.runAt = now.plusSeconds(waited < 120 ? 2 : 30);
+            if (waited > GIVE_UP_AFTER_SECONDS) {
+                log.warn("No rider found for order {} after {} s, giving up", order.id, waited);
+                jobs.delete(job);
+                return true;
+            }
+            job.runAt = now.plusSeconds(waited < 60 ? 3 : waited < 300 ? 10 : 30);
             return true;
         }
         DispatchOffer offer = new DispatchOffer();
@@ -119,7 +128,7 @@ public class DispatchService {
             lng = restaurant.lng;
         }
 
-        List<UUID> near = new ArrayList<>(locations.nearest(lat, lng, radiusKm));
+        List<UUID> near = new ArrayList<>(nearbyRiders(lat, lng));
         offers.findByOrderIdAndCreatedAtAfter(order.id, now.minusSeconds(120))
                 .forEach(f -> near.remove(f.riderId));
         if (near.isEmpty()) return null;
@@ -144,6 +153,18 @@ public class DispatchService {
             if (current < rider.capacity) return id;
         }
         return null;
+    }
+
+    /** Redis search for riders near a restaurant, reused for 2 seconds by all jobs at the same place. */
+    private List<UUID> nearbyRiders(double lat, double lng) {
+        String key = Math.round(lat * 1000) + ":" + Math.round(lng * 1000);
+        long nowMs = System.currentTimeMillis();
+        Cached cached = nearCache.get(key);
+        if (cached != null && nowMs - cached.at() < 2000) return cached.riders();
+        List<UUID> list = locations.nearest(lat, lng, radiusKm);
+        if (nearCache.size() > 1000) nearCache.clear();
+        nearCache.put(key, new Cached(nowMs, list));
+        return list;
     }
 
     public List<Map<String, Object>> offersFor(UUID riderId) {

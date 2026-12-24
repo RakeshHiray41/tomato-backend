@@ -12,8 +12,10 @@ public class LocationService {
     private static final String GEO = "riders:geo";
     private static final String SEEN = "riders:seen";
     private static final long OFFLINE_MS = 60_000;
+    private static final long CLEANUP_EVERY_MS = 10_000;
 
     private final StringRedisTemplate redis;
+    private volatile long lastCleanup = 0;
 
     public LocationService(StringRedisTemplate redis) { this.redis = redis; }
 
@@ -32,7 +34,7 @@ public class LocationService {
         return list == null ? Optional.empty() : list.stream().filter(Objects::nonNull).findFirst();
     }
 
-    /** Online riders within radius, nearest first. */
+    /** Online riders within radius, nearest first. Offline riders are removed at most every 10 seconds. */
     public List<UUID> nearest(double lat, double lng, double radiusKm) {
         removeOffline();
         var results = redis.opsForGeo().search(GEO, GeoReference.fromCoordinate(lng, lat),
@@ -45,7 +47,10 @@ public class LocationService {
     }
 
     private void removeOffline() {
-        var old = redis.opsForZSet().rangeByScore(SEEN, 0, System.currentTimeMillis() - OFFLINE_MS);
+        long now = System.currentTimeMillis();
+        if (now - lastCleanup < CLEANUP_EVERY_MS) return;
+        lastCleanup = now;
+        var old = redis.opsForZSet().rangeByScore(SEEN, 0, now - OFFLINE_MS);
         if (old == null || old.isEmpty()) return;
         Object[] ids = old.toArray();
         redis.opsForZSet().remove(SEEN, ids);
